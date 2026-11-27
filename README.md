@@ -1,206 +1,122 @@
-# Project Ekatra — Meridian Crest Bank Loan Data Case
+# Project Ekatra: Meridian Crest Bank Loan Case
 
-## What this project is
+## What this project does
 
-This is a MySQL and Excel case study about a fictional bank merger. Meridian Crest Bank acquired Pavanpur Urban Co-operative Bank. Their loan files came from two core banking systems and were copied into a reporting warehouse. Finance and Risk then reported different bad-loan rates for the same Hubballi Zone portfolio.
+This is a fictional bank-merger case study. Meridian Crest Bank and Pavanpur Urban Co-operative Bank have combined loan data, but Finance and Risk report different bad-loan totals. The project uses MySQL to check and analyse the data, then Excel to present a Board recommendation.
 
-The project follows the full data journey:
+### Short explanation for faculty
 
-1. Create a database that can hold the bank's files.
-2. Load, check and clean those files without hiding problems.
-3. Recalculate loan delinquency and reconcile Finance and Risk in rupees.
-4. Turn the results into an Excel model, dashboard and Board recommendation.
+> “We built the database, checked and cleaned the source files, and recalculated how late each loan was from its EMI schedule and payment history. We applied the borrower-level NPA rule, then reconciled the result against Finance and Risk. The October book has 8,266 loans and INR 9,745.14 million outstanding. True NPA exposure is INR 361.84 million, or 3.71%. Finance is low at 3.08%; Risk is high at 4.42%. We used those findings to recommend a tested recovery and lending-control pilot.”
 
-The bank and the data are simulated for the case. This is not a report about a real bank.
+The case and its data are simulated. The key principle is traceability: every Board figure should tie back to a Stage 2 result and a documented rule.
 
-## The story to explain to faculty
+## Key terms
 
-> “The case asked whether the Board could trust two different NPA numbers. We built the raw MySQL structure, loaded and checked the two banks' data, cleaned it with traceable rules, calculated DPD from EMI schedules and successful payments, and applied the borrower-level NPA rule. The clean October loanbook has 8,266 loans and INR 9,745.14 million outstanding. The defensible NPA result is INR 361.84 million, or 3.71%. Finance was too low at 3.08%; Risk was too high at 4.42%. We then showed the rupee corrections, identified concentrations and approval-limit exceptions, and recommended a tested 60-day recovery and approval-control pilot.”
+- **EMI:** scheduled monthly loan payment.
+- **DPD:** days past due, measured from the oldest EMI that is not fully paid.
+- **SMA-0 / SMA-1 / SMA-2:** warning bands for 1–30, 31–60 and 61–90 days past due.
+- **NPA:** over 90 days past due in this case.
+- **Borrower-level rule:** if one loan of a linked borrower is NPA, all loans of that borrower are reported as NPA.
+- **Gross NPA ratio:** NPA outstanding rupees divided by all outstanding loan rupees.
+- **FIFO:** payments clear the oldest unpaid EMI first.
+- **Delegation limit:** the maximum single loan an officer grade may approve for a product.
 
-Say **why** each step is needed, not just the software used. The key idea is traceability: every dashboard number should connect to a Stage 2 result, which connects to a SQL calculation, which connects to the source data.
+## What we did
 
-## Banking words in plain English
+### Stage 0 — create the database
 
-- **Loan principal / outstanding:** the money the borrower still owes, before interest not yet due.
-- **EMI:** the scheduled monthly instalment.
-- **DPD:** days past due. We use the age of the oldest EMI that has not been fully paid.
-- **SMA-0 / SMA-1 / SMA-2:** progressively later payment warnings. In this case: 1–30, 31–60 and 61–90 days past due.
-- **NPA:** in this case, more than 90 days past due. The bank reports NPA in rupees, not by counting how many loans are late.
-- **Borrower-level rule:** when one loan of a linked borrower is an NPA, all of that borrower's loans are reported as NPAs. That is why correct customer identity matters.
-- **Gross NPA ratio:** outstanding rupees in NPA loans divided by outstanding rupees in the whole loanbook.
-- **FIFO payment allocation:** first in, first out. A payment clears the oldest unpaid EMI first.
-- **Provision:** an amount the bank sets aside against possible loan losses. The Stage 3 workbook's amount is an estimate and has a collateral limitation described below.
-- **Delegation limit:** the largest single loan an officer of a given grade may approve for a given product.
+[`2. Stage 0/stage0_create_database.sql`](2.%20Stage%200/stage0_create_database.sql) creates the `meridian_crest_bank` schema and 18 raw tables from the data dictionary. Raw source values are preserved; cleaning happens in separate tables.
 
-## What we did in each stage
+### Stage 1 — check and clean the data
 
-### Stage 0 — database structure
+The combined build is [`3. Stage 1/meridian_crest_stage0_stage1.sql`](3.%20Stage%201/meridian_crest_stage0_stage1.sql). It creates the tables, loads the source CSVs, checks the delivery manifest and warehouse, builds clean customer/loan tables, and records validation results.
 
-`2. Stage 0/stage0_create_database.sql` creates the `meridian_crest_bank` schema and the 18 raw tables specified by the data dictionary. Columns that arrive as messy text are kept as text in raw tables; this preserves what the source system actually sent. The next stages add clean tables instead of silently changing the raw data.
+Main rules: choose the latest loan version by load timestamp and record ID; normalize dates and money; check customer identity, branch mapping, EMI terms and dates, disbursements, borrower age and Gold Loan LTV. Problems are logged and corrected or flagged, not silently deleted.
 
-The 18 tables cover reference data, customers, accounts, disbursements, collateral, EMI schedules, payment attempts, auto-debit mandates, Finance/Risk reports, the core-banking snapshot, the warehouse snapshot and the delivery manifest.
+The exported quality log has 8,192 issue entries. These are findings, not 8,192 bad loans; one loan or customer can have multiple entries, and some entries record successful corrections. Two loans absent from the account extract were reconstructed from CBS/Finance data; their original sanction terms remain unavailable.
 
-### Stage 1 — completeness, cleaning and validation
+### Stage 2 — calculate delinquency and reconcile reports
 
-The combined script `3. Stage 1/meridian_crest_stage0_stage1.sql` runs Stage 0 and Stage 1 together. The smaller scripts are available when you want to see each part separately.
+[`4. Stage 2/stage2_analysis.sql`](4.%20Stage%202/stage2_analysis.sql) uses the clean Stage 1 tables and writes the CSV results in `4. Stage 2`.
 
-We compare the files loaded into MySQL with the delivery manifest, compare the core system snapshot with the warehouse, and record data-quality findings. Clean tables keep the source tables intact. Important rules include:
+For each September and October month-end, the SQL counts successful payments, removes a payment from the balance after a matching reversal, and allocates paid amounts FIFO to EMIs. The first EMI not covered by cumulative payments is the oldest unpaid. DPD is inclusive of the due date. It then applies the borrower-level NPA rule. This independently tests the Finance and Risk labels.
 
-- Keep the latest loan-account version by load timestamp, then highest record ID.
-- Normalize currency strings and dates before using them in calculations.
-- Validate PAN and mobile formats and make customer identity links only when the available evidence supports a match. Record accepted and refused legacy-ID matches.
-- Normalize old branch codes and move loans from closed branches to their declared successor where a successor is available.
-- Check EMI terms, first EMI date, total disbursements against sanctioned amount, borrower age at maturity and Gold Loan LTV.
-- Preserve questionable loans and record the issue, rule, affected row and rupees in `data_quality_log`; do not delete a loan just because a control failed.
-- Recover the two loan IDs missing from the loan-account extract using the CBS snapshot and Finance customer ID. Their original sanction terms remain missing, so they are explicitly provisional and cannot be treated as normal approvals.
-
-The exported Stage 1 log contains **8,192 issue entries**. Entries can describe different issues on the same loan or customer, so this is not 8,192 bad loans. The most common recorded findings were nonstandard amount formats (3,996), EMI-term mismatches (1,973), closed-branch reassignment (712), invalid PAN (350), accepted legacy identity links (309), duplicate valid PAN groups (294), and borrowers over age 70 at maturity (191). An issue entry can be a successful correction or a warning, not necessarily an unresolved defect.
-
-### Stage 2 — calculate the loanbook risk
-
-`4. Stage 2/stage2_analysis.sql` uses the Stage 1 clean tables. It rebuilds September and October month-end results and exports eight CSV result sets. Its payment policy is explicit:
-
-1. Count only `SUCCESS` repayments.
-2. If a successful payment is later reversed, stop counting it from the reversal date onward.
-3. Compare cumulative payments by the snapshot date with cumulative EMI amounts due.
-4. The first EMI beyond the cumulative amount paid is the oldest unpaid EMI. A partial EMI payment does not clear it.
-5. DPD is the number of days from that due date through the snapshot date, inclusive.
-6. Apply the RBI DPD category to each loan, then apply the borrower-level NPA rule to all loans linked to the same borrower.
-
-This is stronger than trusting the labels in the Finance or Risk spreadsheet: it independently reconstructs delinquency from the contract schedule and payment history.
-
-#### Main Stage 2 results
-
-| Measure | September 30, 2026 | October 31, 2026 |
+| Measure | Sep 30, 2026 | Oct 31, 2026 |
 |---|---:|---:|
-| Clean loans | 8,266 | 8,266 |
-| Outstanding book | INR 9,745.14m | INR 9,745.14m |
+| Loans / total outstanding | 8,266 / INR 9,745.14m | 8,266 / INR 9,745.14m |
 | NPA loans | 490 | 529 |
 | NPA exposure | INR 351.92m | INR 361.84m |
 | Gross NPA ratio | 3.61% | 3.71% |
 
-October rose by 39 NPA loans and INR 9.92m of NPA exposure month over month. The October borrower-category counts are 6,429 Standard, 1,105 SMA-0, 151 SMA-1, 52 SMA-2 and 529 NPA. Category totals are loan counts; the gross NPA percentage uses rupees.
+The NPA balance rose INR 9.92m and 39 loans month over month. October categories: 6,429 Standard, 1,105 SMA-0, 151 SMA-1, 52 SMA-2 and 529 NPA. The ratio is based on rupees, not loan counts.
 
-#### Why Finance and Risk disagree
+#### Finance-to-truth-to-Risk bridge
 
-Use this bridge when presenting. Do **not** average the two departmental percentages. The clean calculation is the independent middle value, based on the payments, schedules, borrower links and clean outstanding balance.
+Do not average the departmental rates. Their reported populations and balances differ. The clean result is recalculated from payment history, borrower links and clean loan balances.
 
-| Step | Amount | Running total |
+| Bridge step | Adjustment | Running total |
 |---|---:|---:|
-| Finance reported | — | INR 300.212m (3.08%) |
+| Finance reported (3.08%) | — | INR 300.212m |
 | Add true NPAs Finance omitted | +INR 64.706m | INR 364.918m |
-| Remove Finance false positives | -INR 3.083m | INR 361.835m true NPA (3.71%) |
+| Remove Finance false positives | -INR 3.083m | **INR 361.835m true (3.71%)** |
 | Remove true NPAs Risk omitted | -INR 0.468m | INR 361.368m |
-| Add Risk false positives | +INR 69.366m | INR 430.734m Risk (4.42%) |
+| Add Risk false positives | +INR 69.366m | **INR 430.734m Risk (4.42%)** |
 
-The finance-to-truth net correction is **+INR 61.623m**. Truth-to-Risk is **+INR 68.899m**. Revaluation of loans that both the department and the clean calculation classify as NPA is zero in this dataset. The detailed loan-level source flags and amounts are in `stage2_npa_reconciliation.csv`.
+Finance's net correction is +INR 61.623m. Truth-to-Risk is +INR 68.899m. Finance is low because omitted true NPA money is greater than its false positives. Risk is high because its false-positive amount is much greater than the true NPA money it omitted.
 
-A verbal explanation: Finance omitted more true NPA money than it incorrectly included, so its number is low. Risk's false-positive amount is much larger than the true NPA amount it missed, so its total is high.
+Other useful findings:
 
-#### Other risk signals
+- Personal Loans have the highest product NPA ratio: 11.39% (INR 101.51m). Home Loans have the highest NPA balance: INR 136.69m, with a 2.49% rate. Rate and total exposure are different measures.
+- Largest branch exposures include Belagavi Station Road (INR 32.08m), Bailhongal Pavanpur (INR 26.11m) and Dharwad Station Road (INR 25.61m).
+- Average branch collection efficiency declined from 82.29% in May to 79.41% in October. The detailed CSV has each branch and month; these averages are unweighted across branches.
+- Last-five-day sanctions have higher NPA rates in both channels: Branch 4.47% vs 3.25% earlier; Digital Partner 8.13% vs 5.89%. Digital samples are small, so this is a warning association, not proof of cause.
 
-- Personal Loans have the highest product NPA ratio in the Stage 2 table: **11.39%** (INR 101.51m NPA). Home Loans have the largest product NPA balance: **INR 136.69m**, but a lower ratio of **2.49%**. A large balance and a high rate answer different questions.
-- Belagavi Station Road has the largest branch NPA exposure among the first-ranked branches at **INR 32.08m**. Bailhongal Pavanpur is **INR 26.11m**; Dharwad Station Road is **INR 25.61m**.
-- Average branch collection efficiency in the six-month output declined from **82.29% in May** to **79.41% in October**. The CSV contains each branch/month result; the average quoted here is an unweighted average of branch percentages.
-- Loans sanctioned in the last five days of the month have higher NPA ratios than earlier loans in both channels: Branch 4.47% versus 3.25%; Digital Partner 8.13% versus 5.89%. The digital samples are small (180 late-month and 299 earlier loans), so this is a warning association, not proof that the channel or timing caused defaults.
-- Watchlist aging is calculated on the watchlist population, not the whole healthy-and-unhealthy loanbook. October watchlist NPA balances by loan age were INR 31.98m (0–12 months), INR 148.91m (13–24 months) and INR 180.94m (25–36 months).
+### Stage 3 — make a Board pack
 
-The Stage 2 CSVs are `stage2_loan_dpd.csv`, `stage2_npa_bridge_summary.csv`, `stage2_npa_reconciliation.csv`, `stage2_book_movement.csv`, `stage2_channel_cohort_risk.csv`, `stage2_branch_product_risk.csv`, `stage2_watchlist_loans.csv` and `stage2_branch_collection_efficiency.csv`.
+[`5. Stage 3/stage3_board_pack.xlsx`](5.%20Stage%203/stage3_board_pack.xlsx) contains the dashboard, model sheets, Stage 2 data, reference data, and loan-level approval review. Open it in Excel and allow formulas to recalculate. Blue dashboard cells filter by product, source bank, channel and region.
 
-### Stage 3 — decision model and Board pack
+- **Provision panel:** base estimate INR 111.66m. The editable SMA-2 stress assumes a share of current SMA-2 balances worsens; at 25%, estimated additional provision is INR 2.37m. This is a proxy because the model does not include loan-level collateral flags: HL/LAP are treated as secured, other products as unsecured. Validate collateral before booking.
+- **Approval panel:** compares original sanctioned amount with the supplied limit for the officer grade and product. It found 40 over-limit loans (32 PL, 3 LAP, 3 vehicle, 2 MSME), with INR 37.77m sanctioned and INR 16.27m above the individual limits. Another 112 are unclassified: 110 have no matched officer grade and two reconstructed loans lack original account terms. They are marked for review, not treated as compliant. Detail is in `stage3_approval_review.csv` and the workbook's `Approval_Review` sheet.
+- **Movement/age panel:** compares September and October and summarizes watchlist loans by loan age. The age figures describe watchlist loans, not the full book.
+- **NPA bridge panel:** uses loan-level inclusion flags and amounts. It does not rely on the `reconciliation_reason` text field.
 
-The Excel file `5. Stage 3/stage3_board_pack.xlsx` contains the dashboard, model sheets, Stage 2 input tabs and RBI/delegation/branch reference tabs. Excel recalculates formulas when the file opens. On the dashboard, the blue cells are filters for product, source bank, sourcing channel and region. Change them to focus the applicable current-book panels.
+Stage 2 exports do not include approval amount or officer grade. The approval review therefore supplements them with the latest Stage 1 account version, officer records and the supplied delegation matrix. The 25-officer recommendation redeploys staff where possible, uses a 60-day matched-branch test, and proposes temporary second-signature review at selected locations rather than a blanket lending freeze. Finance must supply salary/travel rates before incremental spending is approved. Data fixes for April 2027 include canonical borrower/loan/branch IDs, complete sanction and officer fields, collateral flags, payment-reversal handling and source/channel lineage.
 
-- **Panel 1 — provision stress:** estimates the base provision from the supplied RBI rates. Cell B10 is the editable share of SMA-2 assumed to worsen; D10 shows the incremental provision. The current 25% scenario adds about INR 2.37m to the INR 111.66m base estimate.
-- **Provision limitation:** the permitted Stage 2 exports do not include loan-level collateral flags. For the estimate, HL/LAP are treated as secured and other products as unsecured. It is a transparent proxy, not a booked provision; validate against collateral records before accounting.
-- **Panel 2 — risk and approvals:** shows product and branch concentrations and the delegation review. The approval CSV was built from the October loanbook IDs, the latest Stage 1 loan-account version rule, officer grades and the supplied delegation matrix. This is supplemental Stage 0/1 source data because the Stage 2 CSVs do not contain officer grade and sanctioned amount.
-- **Approval results:** 40 loans exceed the matched officer-grade/product limit: 32 Personal Loans, 3 LAP, 3 Vehicle Loans and 2 MSME loans. Their total sanctioned amount is INR 37.77m and the total amount above the individual limits is INR 16.27m. Another 112 cannot be classified: 110 have no matched officer grade and 2 reconstructed loans have no original account terms. Those 112 are marked for review, not treated as compliant. See `stage3_approval_review.csv` and the `Approval_Review` sheet.
-- **Panel 3 — movement and age:** compares September and October and shows watchlist age bands. Age results apply to watchlist loans only.
-- **Panel 4 — department bridge:** shows a loan-level, filter-aware bridge from Finance to the clean DPD truth and then to Risk. The bridge uses the inclusion flags and rupee values, not the `reconciliation_reason` text field.
-- The one-page PDF dashboard is `stage3_dashboard.pdf`; the one-page decision note is `stage3_board_recommendation.pdf`.
+The one-page outputs are [`stage3_dashboard.pdf`](5.%20Stage%203/stage3_dashboard.pdf) and [`stage3_board_recommendation.pdf`](5.%20Stage%203/stage3_board_recommendation.pdf).
 
-The recommendation proposes a 60-day pilot for 25 recovery officers: 15 focused on major NPA concentrations, 6 on early SMA-2 intervention in weak-collection locations, and 4 on borrower-level case and payment reconciliation. Bailhongal Pavanpur and Chikkodi Pavanpur receive temporary second-signature review for high-risk products and exceptions, not a blanket lending freeze. The note gives a control-group test, affected people and a cost formula. Salary/travel rates were not supplied, so Finance must fill the rate before authorizing incremental spend.
+## How to explain it in five minutes
 
-Data fixes target April 2027 readiness: canonical borrower/loan/branch identifiers, captured sanction amount and officer grade, collateral/security fields, corrected payment reversals/FIFO allocation, and reliable source/channel lineage. Each fix should be tested by reconciliation and independent samples.
+1. State the problem: one loanbook, Finance at 3.08%, Risk at 4.42%.
+2. Explain why trust comes first: verify what arrived, choose a documented clean version, log problems.
+3. Explain DPD simply: successful unreversed payments clear the oldest EMI first; partial payment does not clear it.
+4. Give the clean answer and bridge: INR 361.84m / 529 loans / 3.71%; Finance is low, Risk is high for different reasons.
+5. Show where risk sits: high Personal Loan rate, large Home Loan balance, branch concentrations, and the late-month signal with a small-sample caveat.
+6. Finish with the Board actions: recovery pilot, measured lending controls, 40 approval exceptions, 112 unresolved records, and April 2027 data fixes.
 
-## How to present it tomorrow
+Likely questions:
 
-A simple 5-minute order:
+- **Why not average the two rates?** Because they classify different loans and use different balances. The answer is recalculated loan by loan.
+- **Why use rupees instead of loan counts?** A large loan carries more exposure than a small loan; the gross ratio measures outstanding money at risk.
+- **Is every over-limit sanction misconduct?** No. It is an exception to investigate against the approval trail; the data alone does not establish intent.
+- **Is the provision exact?** No. It is a proxy until collateral and classifications are validated.
+- **What could disprove the pilot?** No improvement in risk-adjusted 30+ DPD inflows/cures versus matched branches, or worse customer turnaround after 60 days.
 
-1. **The question (30 seconds):** “One bank merger, two departments, two NPA rates. Which rate should guide the Board?”
-2. **Trust first (45 seconds):** explain raw tables, manifest checks, the latest-record rule, customer matching and the quality log. Emphasize that problems were recorded and corrected or flagged, not hidden.
-3. **How DPD works (60 seconds):** explain successful unreversed payments, FIFO allocation, oldest unpaid EMI and inclusive DPD. Mention that partial payment does not reset the clock.
-4. **The answer (60 seconds):** 8,266 loans, INR 9,745.14m total outstanding; October true NPA INR 361.84m / 529 loans = 3.71%. Show the rupee bridge and explain why Finance is low and Risk is high.
-5. **What needs attention (45 seconds):** Personal Loans have the highest NPA rate; Home Loans the largest NPA balance. Mention branch concentrations and the late-month cohort as a signal, not a cause.
-6. **What the Board should do (60 seconds):** explain the 25-officer pilot, second-signature control at selected branches, the 40 over-limit approvals and 112 unresolved records, then the falsification test and April 2027 data work.
-7. **Close (10 seconds):** “The answer is testable because each number ties back to loan-level rows and explicit rules.”
+Do not invent an initial Stage 2 estimate: the reflection note says none was recorded before analysis. Also distinguish cohort association from causation.
 
-### Likely faculty questions
+## How to run it
 
-**Why is the true percentage not the average of 3.08% and 4.42%?**  
-Because the department totals are based on different included loans and reported balances. The independent rule-based calculation classifies each loan from EMI/payment history, applies borrower contagion and uses the clean outstanding balance. An average would have no accounting or classification basis.
+Requirements: MySQL Server, MySQL Workbench, and the supplied `2. Stage 0/Meridian_Crest_Bank_Data_Pack` folder. Workbench must allow `LOAD DATA LOCAL INFILE` (`OPT_LOCAL_INFILE=1`). If the project is in a different folder, update the CSV paths in the SQL scripts.
 
-**Why is NPA ratio in rupees, not number of loans?**  
-Because the balance at risk matters. One INR 10m loan has ten times the principal exposure of one INR 1m loan, even though both count as one loan.
+1. Recommended: open and run `3. Stage 1/meridian_crest_stage0_stage1.sql`. It runs Stage 0 and Stage 1 together. Do not also run the individual setup scripts in the same pass.
+2. Open and run `4. Stage 2/stage2_analysis.sql` in the same schema after Stage 1 completes. It recreates Stage 2 analysis tables.
+3. Set Workbench's result limit to **Don't Limit**. Export each of the eight result grids as CSV to `4. Stage 2`, keeping headers and the filenames already used there. Check for 16,532 rows in the two-snapshot DPD export and 8,266 rows in the NPA reconciliation export.
+4. Open the Stage 3 workbook in Excel and allow recalculation. The supplied CSVs are already in the project, so running the SQL is not necessary just to view the board pack.
 
-**Why can a current-paying car loan become NPA?**  
-Under the case's borrower-level classification rule, if another loan of the same mapped borrower is NPA, all that borrower's loans are reported as NPA.
+The standalone scripts are `2. Stage 0/stage0_create_database.sql`, `2. Stage 0/stage1_load_csvs.sql`, `3. Stage 1/stage1_initial_checks.sql`, `3. Stage 1/stage1_clean_core.sql` and `3. Stage 1/stage1_business_validation.sql`.
 
-**What does “above the limit” mean?**  
-Compare the original sanctioned amount of each loan with the maximum for that officer grade and product. It does not mean the current balance exceeds the limit. A finding means the approval needs an authority-trail review; it is not, by itself, proof of misconduct.
+## Push to GitHub
 
-**Why are 112 approvals unresolved?**  
-110 records do not have a matched officer grade, and two loans were reconstructed from CBS/Finance because their original loan-account rows were missing. Do not call these within-limit.
-
-**Is INR 111.66m the exact RBI provision to book?**  
-No. It is a model estimate using supplied rates and a product-based secured/unsecured proxy because Stage 2 did not export loan-level collateral flags. Finance/Risk must validate each loan's collateral and classification before posting.
-
-**What would prove the recovery pilot wrong?**  
-Compare 30+ DPD inflows, cures, approval exceptions and customer turnaround against matched control branches for 60 days. If risk-adjusted outcomes do not improve or customer turnaround worsens, redesign or stop the pilot.
-
-**What did we not establish?**  
-The cohort results show association, not causation; digital samples are relatively small. The approval panel has 112 unclassified cases. The provision is a proxy. The Stage 2 reflection also says no numerical estimate was recorded before analysis, so do not invent one after the fact.
-
-## How to run the SQL and use the workbook
-
-### Requirements
-
-- MySQL Server and MySQL Workbench.
-- The supplied `Meridian_Crest_Bank_Data_Pack` folder.
-- Workbench connection permission for `LOAD DATA LOCAL INFILE` (the combined script calls this out as `OPT_LOCAL_INFILE=1`).
-- Keep the data folder and SQL project together, or update the `LOAD DATA LOCAL INFILE` paths in the scripts to your local clone path.
-
-### Run Stage 0 and Stage 1
-
-Recommended: open `3. Stage 1/meridian_crest_stage0_stage1.sql` in Workbench and execute it as the combined Stage 0 + Stage 1 build. It recreates raw tables, loads the CSVs, builds clean tables and runs the validation summaries. It is repeatable but resets the raw/clean tables it owns.
-
-If you want to run smaller pieces, use this order instead:
-
-1. `2. Stage 0/stage0_create_database.sql`
-2. `2. Stage 0/stage1_load_csvs.sql`
-3. `3. Stage 1/stage1_initial_checks.sql`
-4. `3. Stage 1/stage1_clean_core.sql`
-5. `3. Stage 1/stage1_business_validation.sql`
-
-Do not run both the combined script and the individual setup scripts in one pass; the combined file already contains them. Check that the scripts finish without red error icons in the Workbench Action Output.
-
-### Run Stage 2 and export CSVs
-
-1. Open `4. Stage 2/stage2_analysis.sql` after Stage 1 has finished in the same `meridian_crest_bank` schema.
-2. Execute the full script. It recreates the Stage 2 analysis tables and ends with the export result queries.
-3. Set the result limit dropdown to **Don't Limit** before exporting the full loan-level results.
-4. For each result grid, use the grid's Export control and save as CSV with the exact filenames listed above into `4. Stage 2`.
-5. Confirm the loan DPD CSV contains 16,532 data rows (8,266 loans × 2 snapshots) and the NPA reconciliation CSV contains 8,266 data rows. Keep the header row.
-
-The current CSVs are already included in the project folder, so you do not need to rerun SQL merely to open the Stage 3 files.
-
-### Open Stage 3
-
-Open `5. Stage 3/stage3_board_pack.xlsx` in Excel. If Excel asks, enable editing and allow calculation. Change the blue dashboard selector cells to explore product, source bank, channel and region. Use the `Approval_Review` sheet to inspect each approval decision; filter its `approval_result` column to `OVER_LIMIT` or a `REVIEW_...` status.
-
-## Push the project to GitHub
-
-The root `README.md` is now written, so the `echo "# sql-hack" >> README.md` line is unnecessary and would add a duplicate title. Also, a backslash at the end of each line is not a PowerShell line-continuation character. Run each command separately in PowerShell from the project root:
+The README already exists, so do not append another title with `echo`. In PowerShell, run each command on its own line; a trailing backslash is not PowerShell line continuation:
 
 ```powershell
 cd "D:\Ganesh\Hackathon\Hackathon"
@@ -213,25 +129,12 @@ git remote add origin https://github.com/kadapalanikith/sql-hack.git
 git push -u origin main
 ```
 
-Review the `git status` output before committing. If Git says `origin` already exists, use this instead of `git remote add origin`:
+This project has already been pushed once. For future README edits, use:
 
 ```powershell
-git remote set-url origin https://github.com/kadapalanikith/sql-hack.git
-git remote -v
+git add README.md
+git commit -m "Update project walkthrough"
+git push
 ```
 
-Then push with `git push -u origin main`. If the GitHub repository already contains a separate README or commit and rejects the first push, stop and reconcile the remote history before retrying; do not force-push blindly. GitHub may ask you to sign in in a browser or through Git Credential Manager; never put a password or access token directly in the remote URL.
-
-## Files to know
-
-- `2. Stage 0/stage0_create_database.sql` — raw schema.
-- `2. Stage 0/stage1_load_csvs.sql` — standalone CSV load.
-- `3. Stage 1/meridian_crest_stage0_stage1.sql` — combined Stage 0/1 build.
-- `3. Stage 1/stage1_data_quality_log.csv` — exported issue/correction log.
-- `4. Stage 2/stage2_analysis.sql` — DPD, NPA reconciliation, movement, cohorts, watchlist and collections.
-- `4. Stage 2/*.csv` — Stage 2 result sets used for the board analysis.
-- `5. Stage 3/stage3_board_pack.xlsx` — Excel model and dashboard.
-- `5. Stage 3/stage3_dashboard.pdf` — one-page board dashboard.
-- `5. Stage 3/stage3_board_recommendation.pdf` — one-page decision memo.
-- `5. Stage 3/stage3_approval_review.csv` — loan-by-loan officer-limit outcome.
-- `5. Stage 3/stage3_approval_review.sql` — Workbench query for exporting the cleaned approval fields.
+If `origin` already exists, update it with `git remote set-url origin https://github.com/kadapalanikith/sql-hack.git`. If a push is rejected because GitHub has separate commits, reconcile the histories; do not force-push blindly. Sign in through Git Credential Manager or the browser, and do not put a password/token in the remote URL.
