@@ -113,28 +113,3 @@ Requirements: MySQL Server, MySQL Workbench, and the supplied `2. Stage 0/Meridi
 4. Open the Stage 3 workbook in Excel and allow recalculation. The supplied CSVs are already in the project, so running the SQL is not necessary just to view the board pack.
 
 The standalone scripts are `2. Stage 0/stage0_create_database.sql`, `2. Stage 0/stage1_load_csvs.sql`, `3. Stage 1/stage1_initial_checks.sql`, `3. Stage 1/stage1_clean_core.sql` and `3. Stage 1/stage1_business_validation.sql`.
-
-## Push to GitHub
-
-The README already exists, so do not append another title with `echo`. In PowerShell, run each command on its own line; a trailing backslash is not PowerShell line continuation:
-
-```powershell
-cd "D:\Ganesh\Hackathon\Hackathon"
-git init
-git add .
-git status
-git commit -m "Add Project Ekatra SQL case study"
-git branch -M main
-git remote add origin https://github.com/kadapalanikith/sql-hack.git
-git push -u origin main
-```
-
-This project has already been pushed once. For future README edits, use:
-
-```powershell
-git add README.md
-git commit -m "Update project walkthrough"
-git push
-```
-
-If `origin` already exists, update it with `git remote set-url origin https://github.com/kadapalanikith/sql-hack.git`. If a push is rejected because GitHub has separate commits, reconcile the histories; do not force-push blindly. Sign in through Git Credential Manager or the browser, and do not put a password/token in the remote URL.
