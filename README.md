@@ -31,15 +31,15 @@ The case and its data are simulated. The key principle is traceability: every Bo
 
 The combined build is [`3. Stage 1/meridian_crest_stage0_stage1.sql`](3.%20Stage%201/meridian_crest_stage0_stage1.sql). It creates the tables, loads the source CSVs, checks the delivery manifest and warehouse, builds clean customer/loan tables, and records validation results.
 
-Main rules: choose the latest loan version by load timestamp and record ID; normalize dates and money; check customer identity, branch mapping, EMI terms and dates, disbursements, borrower age and Gold Loan LTV. Problems are logged and corrected or flagged, not silently deleted.
+Main rules: choose the latest loan version by load timestamp and record ID; normalize dates and money; check customer identity, branch mapping, EMI terms and dates, disbursements, borrower age and Gold Loan LTV. PAN/DOB/mobile evidence is used for identity links; weak matches are refused instead of guessed. Old branch codes are normalized and closed branches are mapped to successor branches where the evidence allows it. Problems are logged and corrected or flagged, not silently deleted.
 
-The exported quality log has 8,192 issue entries. These are findings, not 8,192 bad loans; one loan or customer can have multiple entries, and some entries record successful corrections. Two loans absent from the account extract were reconstructed from CBS/Finance data; their original sanction terms remain unavailable.
+The exported quality log has 8,192 issue entries. These are findings, not 8,192 bad loans; one loan or customer can have multiple entries, and some entries record successful corrections. Common findings include 3,996 nonstandard amount strings, 1,973 EMI-term mismatches, 712 closed-branch reassignments and 350 invalid PANs. Two loans absent from the account extract were reconstructed from CBS/Finance data; their original sanction terms remain unavailable.
 
 ### Stage 2 — calculate delinquency and reconcile reports
 
 [`4. Stage 2/stage2_analysis.sql`](4.%20Stage%202/stage2_analysis.sql) uses the clean Stage 1 tables and writes the CSV results in `4. Stage 2`.
 
-For each September and October month-end, the SQL counts successful payments, removes a payment from the balance after a matching reversal, and allocates paid amounts FIFO to EMIs. The first EMI not covered by cumulative payments is the oldest unpaid. DPD is inclusive of the due date. It then applies the borrower-level NPA rule. This independently tests the Finance and Risk labels.
+For each September and October month-end, the SQL counts successful payments, removes a payment from the balance on/after a matching reversal, and allocates paid amounts FIFO to EMIs. The first EMI not covered by cumulative payments is the oldest unpaid. DPD is inclusive of the due date: `DATEDIFF(snapshot date, oldest unpaid due date) + 1`. If there is no overdue EMI, the loan is Standard; 1–30 DPD is SMA-0, 31–60 SMA-1, 61–90 SMA-2, and more than 90 is NPA. It then applies the borrower-level NPA rule. This independently tests the Finance and Risk labels.
 
 | Measure | Sep 30, 2026 | Oct 31, 2026 |
 |---|---:|---:|
@@ -48,7 +48,7 @@ For each September and October month-end, the SQL counts successful payments, re
 | NPA exposure | INR 351.92m | INR 361.84m |
 | Gross NPA ratio | 3.61% | 3.71% |
 
-The NPA balance rose INR 9.92m and 39 loans month over month. October categories: 6,429 Standard, 1,105 SMA-0, 151 SMA-1, 52 SMA-2 and 529 NPA. The ratio is based on rupees, not loan counts.
+The NPA balance rose INR 9.92m and 39 loans month over month. October categories: 6,429 Standard, 1,105 SMA-0, 151 SMA-1, 52 SMA-2 and 529 NPA. The ratio is based on rupees, not loan counts. Finance labelled 413 loans NPA; Risk labelled 591; the clean borrower-level result is 529.
 
 #### Finance-to-truth-to-Risk bridge
 
@@ -63,6 +63,8 @@ Do not average the departmental rates. Their reported populations and balances d
 | Add Risk false positives | +INR 69.366m | **INR 430.734m Risk (4.42%)** |
 
 Finance's net correction is +INR 61.623m. Truth-to-Risk is +INR 68.899m. Finance is low because omitted true NPA money is greater than its false positives. Risk is high because its false-positive amount is much greater than the true NPA money it omitted.
+
+The eight Stage 2 CSVs serve different purposes: `stage2_loan_dpd.csv` has each loan at both snapshots; `stage2_npa_bridge_summary.csv` has the three headline totals; `stage2_npa_reconciliation.csv` shows the department flags and rupee differences loan by loan; `stage2_book_movement.csv` compares balances by month, bank, product and branch; `stage2_channel_cohort_risk.csv` compares sanction timing and channel; `stage2_branch_product_risk.csv` shows concentrations; `stage2_watchlist_loans.csv` lists NPA and early-warning loans; and `stage2_branch_collection_efficiency.csv` gives each branch's efficiency for each month May–October. Collection efficiency is collections allocated to that month's scheduled instalments divided by instalments due that month.
 
 Other useful findings:
 
@@ -80,9 +82,13 @@ Other useful findings:
 - **Movement/age panel:** compares September and October and summarizes watchlist loans by loan age. The age figures describe watchlist loans, not the full book.
 - **NPA bridge panel:** uses loan-level inclusion flags and amounts. It does not rely on the `reconciliation_reason` text field.
 
-Stage 2 exports do not include approval amount or officer grade. The approval review therefore supplements them with the latest Stage 1 account version, officer records and the supplied delegation matrix. The 25-officer recommendation redeploys staff where possible, uses a 60-day matched-branch test, and proposes temporary second-signature review at selected locations rather than a blanket lending freeze. Finance must supply salary/travel rates before incremental spending is approved. Data fixes for April 2027 include canonical borrower/loan/branch IDs, complete sanction and officer fields, collateral flags, payment-reversal handling and source/channel lineage.
+Stage 2 exports do not include approval amount or officer grade. The approval review therefore supplements them with the latest Stage 1 account version, officer records and the supplied delegation matrix. The 25-officer recommendation is specific: 15 focus on the six largest NPA concentrations (Belagavi Station Road, Bailhongal Pavanpur, Dharwad Station Road, Chikkodi Pavanpur, Kalghatgi Court Circle and Mudhol Pavanpur); 6 support early intervention in the three weakest Sep/Oct collection locations (Chikkodi Pavanpur, Chikkodi Main Road and Belagavi Pavanpur); 4 form a central borrower/payment-reconciliation team. Redeploy staff where possible. For Bailhongal Pavanpur (INR 26.11m NPA; 70.72% collection efficiency) and Chikkodi Pavanpur (INR 16.38m; 67.14%), the note proposes temporary second-signature review on high-risk products and exceptions, not a blanket lending freeze.
 
-The one-page outputs are [`stage3_dashboard.pdf`](5.%20Stage%203/stage3_dashboard.pdf) and [`stage3_board_recommendation.pdf`](5.%20Stage%203/stage3_board_recommendation.pdf).
+The pilot should run 60 days. Compare 30+ DPD inflows, cure rates, approval exceptions and customer turnaround against matched branches, accounting for product mix and opening delinquency. Redesign or stop if risk-adjusted results do not improve or customer turnaround worsens. Cost is `25 × Finance-approved loaded monthly officer cost × 2 months + field travel/allowances`; the case supplies no pay/travel rates, so Finance must fill them in before approving added spend.
+
+By April 2027, fix canonical borrower/loan/branch IDs, capture sanction amount and officer grade, capture collateral/security, correct payment reversal and FIFO allocation, and enforce source/channel lineage. Test with monthly reconciliation of all originations and independent samples. Data fixes are incomplete if exceptions remain unexplained. This is a case recommendation, not a claim that the underlying data gives exact salary or collateral values.
+
+The one-page outputs are [`stage3_dashboard.pdf`](5.%20Stage%203/stage3_dashboard.pdf) and [`stage3_board_recommendation.pdf`](5.%20Stage%203/stage3_board_recommendation.pdf). The board pack is a decision aid: the provision is a proxy, the cohort result is association rather than cause, and 112 approval records are unresolved. Say these limits clearly if asked.
 
 ## How to explain it in five minutes
 
@@ -101,7 +107,7 @@ Likely questions:
 - **Is the provision exact?** No. It is a proxy until collateral and classifications are validated.
 - **What could disprove the pilot?** No improvement in risk-adjusted 30+ DPD inflows/cures versus matched branches, or worse customer turnaround after 60 days.
 
-Do not invent an initial Stage 2 estimate: the reflection note says none was recorded before analysis. Also distinguish cohort association from causation.
+Do not invent an initial Stage 2 estimate: the reflection note says none was recorded before analysis. Also distinguish cohort association from causation. For approval checks, an above-limit flag is a reason to inspect the approval authority trail; the data alone does not prove misconduct.
 
 ## How to run it
 
